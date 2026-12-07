@@ -1,4 +1,4 @@
-# Plain-YAML folders on both clusters: mesh policy, monitoring global services, cross-cloud test
+# Plain-YAML folders on both clusters: mesh policy, monitoring global services
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -16,7 +16,6 @@ spec:
               elements:
                 - { folder: mesh-policies, namespace: istio-system }
                 - { folder: monitoring-global, namespace: monitoring }
-                - { folder: mesh-test, namespace: sample } # has eks/ and gke/ subfolders
   template:
     metadata:
       name: "{{.folder}}-{{.name}}"
@@ -25,7 +24,7 @@ spec:
       source:
         repoURL: https://github.com/TomerBahar22/multi-cluster.git
         targetRevision: main
-        path: 'gitops/manifests/{{.folder}}{{if eq .folder "mesh-test"}}/{{.name}}{{end}}'
+        path: "gitops/manifests/{{.folder}}"
       destination: { name: "{{.name}}", namespace: "{{.namespace}}" }
       syncPolicy:
         automated: { prune: true, selfHeal: true }

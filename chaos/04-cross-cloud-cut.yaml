@@ -1,0 +1,18 @@
+# 4. Cross-cloud cut: EKS Alloy loses all traffic for 3 min (as if the VPN were down)
+# expect: cluster="eks" series stop in Grafana, Alloy buffers, the gap partly fills when it ends
+# check the label first: kubectl --context eks -n monitoring get pods --show-labels
+# kubectl --context eks apply -f chaos/04-cross-cloud-cut.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: cross-cloud-cut
+  namespace: chaos-mesh
+spec:
+  action: loss
+  mode: all
+  selector:
+    namespaces: [monitoring]
+    labelSelectors: { app.kubernetes.io/name: alloy } # never node-exporter (hostNetwork = the whole node)
+  loss: { loss: "100" }
+  direction: to
+  duration: 3m

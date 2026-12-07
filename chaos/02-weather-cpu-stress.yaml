@@ -1,0 +1,15 @@
+# 2. Resources: 80% CPU on the weather pods for 2 min; watch CPU + request latency in Grafana
+# kubectl --context eks apply -f chaos/02-weather-cpu-stress.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: StressChaos
+metadata:
+  name: weather-cpu-stress
+  namespace: chaos-mesh
+spec:
+  mode: all
+  selector:
+    namespaces: [weather]
+    labelSelectors: { app: weather }
+  stressors:
+    cpu: { workers: 1, load: 80 }
+  duration: 2m

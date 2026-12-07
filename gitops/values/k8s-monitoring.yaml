@@ -26,7 +26,11 @@ hostMetrics:
 podLogsViaKubernetesApi:
   enabled: true
 annotationAutodiscovery:
-  enabled: true # scrapes ztunnel/istiod -> istio_tcp_* with source/destination cluster
+  enabled: true # scrapes ztunnel/istiod/weather -> istio_tcp_* with source/destination cluster
+  annotations: # use the standard prometheus.io/* annotations (chart default is k8s.grafana.com/*)
+    scrape: prometheus.io/scrape
+    metricsPortNumber: prometheus.io/port
+    metricsPath: prometheus.io/path
 applicationObservability:
   enabled: true
   receivers:

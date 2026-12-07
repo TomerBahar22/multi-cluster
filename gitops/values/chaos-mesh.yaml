@@ -1,0 +1,18 @@
+# Chaos Mesh values, both clusters: containerd runtime (EKS + GKE), one replica each, small requests
+controllerManager:
+  replicaCount: 1 # chart default is 3
+  resources:
+    requests: { cpu: 25m, memory: 128Mi }
+
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+
+dashboard:
+  create: true
+  replicaCount: 1
+  securityMode: false # no login; reached only by port-forward
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }

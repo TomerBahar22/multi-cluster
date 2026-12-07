@@ -1,0 +1,32 @@
+# Chaos Mesh on both clusters; experiments are applied by hand from chaos/ (not synced by Argo CD)
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: chaos-mesh
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  goTemplate: true
+  generators:
+    - clusters: { selector: { matchLabels: { mesh: "true" } } }
+  template:
+    metadata:
+      name: "chaos-mesh-{{.name}}"
+    spec:
+      project: multicluster
+      sources:
+        - repoURL: https://charts.chaos-mesh.org
+          chart: chaos-mesh
+          targetRevision: "2.*" # pin after first sync
+          helm:
+            releaseName: chaos-mesh
+            valueFiles: [$values/gitops/values/chaos-mesh.yaml]
+        - repoURL: https://github.com/TomerBahar22/multi-cluster.git
+          targetRevision: main
+          ref: values
+      destination: { name: "{{.name}}", namespace: chaos-mesh } # not in the mesh
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10 }
+        syncOptions: [CreateNamespace=true, ServerSideApply=true]

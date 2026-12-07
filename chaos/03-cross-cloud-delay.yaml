@@ -1,0 +1,20 @@
+# 3. Cross-cloud latency: +300 ms on a test pod in EKS, measure its calls to Prometheus in GKE
+# start the test pod first (chaos only hits pods that exist when it starts):
+#   kubectl --context eks -n monitoring run nettest --image=curlimages/curl:8.11.1 --labels=app=nettest -- sleep infinity
+#   kubectl --context eks -n monitoring exec nettest -- curl -o /dev/null -s -w "%{time_total}s\n" prom-global:9090/-/ready   # before
+# kubectl --context eks apply -f chaos/03-cross-cloud-delay.yaml   # then run the curl again (+~0.3s)
+# cleanup: kubectl --context eks -n monitoring delete pod nettest
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: cross-cloud-delay
+  namespace: chaos-mesh
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces: [monitoring]
+    labelSelectors: { app: nettest }
+  delay: { latency: 300ms, jitter: 20ms }
+  direction: to
+  duration: 5m

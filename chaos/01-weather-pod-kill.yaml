@@ -1,0 +1,14 @@
+# 1. Self-healing: kill one weather pod (EKS); the Deployment replaces it, the other replica keeps serving
+# kubectl --context eks apply -f chaos/01-weather-pod-kill.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: weather-pod-kill
+  namespace: chaos-mesh
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: [weather]
+    labelSelectors: { app: weather }
+  gracePeriod: 0

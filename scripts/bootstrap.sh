@@ -27,6 +27,7 @@ ARGOCD_CHART_VERSION="${ARGOCD_CHART_VERSION:-^10.0.0}"
 MESH_NETWORK="shared"
 
 [[ "$GCP_PROJECT" == "CHANGE_ME" ]] && { echo "Set gcp_project_id in terraform/root.hcl first"; exit 1; }
+[[ -z "${API_WEATHER:-}" ]] && { echo "export API_WEATHER=<WeatherAPI key> first"; exit 1; }
 
 for bin in aws gcloud gke-gcloud-auth-plugin kubectl helm istioctl terragrunt openssl; do
   command -v "$bin" >/dev/null || { echo "missing: $bin"; exit 1; }
@@ -64,6 +65,12 @@ if ! kubectl --context gke -n monitoring get secret grafana-admin >/dev/null 2>&
   kubectl --context gke -n monitoring create secret generic grafana-admin \
     --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -base64 18)" >/dev/null
 fi
+
+# WeatherAPI key for the weather app (EKS), never in git
+kubectl --context eks create namespace weather --dry-run=client -o yaml | kubectl --context eks apply -f - >/dev/null
+kubectl --context eks label namespace weather istio.io/dataplane-mode=ambient --overwrite >/dev/null
+kubectl --context eks -n weather create secret generic weather-api --from-literal=API_WEATHER="$API_WEATHER" \
+  --dry-run=client -o yaml | kubectl --context eks apply -f - >/dev/null
 
 echo "==> 4/6  Argo CD in EKS + cluster registration"
 helm repo add argo https://argoproj.github.io/argo-helm >/dev/null 2>&1 || true
@@ -170,12 +177,12 @@ istioctl create-remote-secret --context=gke --name=gke | kubectl --context eks a
 
 cat <<EOF
 
-Done. Argo CD keeps syncing the rest (monitoring, mesh test) for a few more minutes.
+Done. Argo CD keeps syncing the rest (monitoring, chaos mesh, weather) for a few more minutes.
 
   Argo CD:  kubectl --context eks -n argocd port-forward svc/argocd-server 8080:443
             password: kubectl --context eks -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
   Grafana:  kubectl --context gke -n monitoring port-forward svc/grafana 3000:80
             password: kubectl --context gke -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
-  Mesh test (EKS -> GKE):
-            kubectl --context eks -n sample exec deploy/curl -- curl -s helloworld:5000/hello
+  Weather:  kubectl --context eks -n weather port-forward svc/weather 8080:8080   ->  http://localhost:8080
+  Chaos:    kubectl --context eks -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333   (experiments: chaos/README.md)
 EOF

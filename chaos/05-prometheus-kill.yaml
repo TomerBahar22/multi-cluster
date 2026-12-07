@@ -1,0 +1,14 @@
+# 5. Backend failure: kill Prometheus in GKE; no persistence, so history restarts; EKS Alloy retries and resumes
+# kubectl --context gke apply -f chaos/05-prometheus-kill.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: prometheus-kill
+  namespace: chaos-mesh
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: [monitoring]
+    labelSelectors: { app.kubernetes.io/name: prometheus, app.kubernetes.io/component: server }
+  gracePeriod: 0

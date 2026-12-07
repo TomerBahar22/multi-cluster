@@ -14,8 +14,9 @@ and what it costs us. Status: **Accepted** = built, **Open** = not decided yet.
 | [ADR-007](#adr-007-monitoring-location-and-stack) | Monitoring | Backends in GKE, Prometheus | Accepted |
 | [ADR-008](#adr-008-kubernetes-on-gcp) | Kubernetes on GCP | GKE Standard, zonal, Spot | Accepted |
 | [ADR-009](#adr-009-infrastructure-as-code) | IaC layout | Terragrunt units; modules for AWS, raw for GCP/VPN | Accepted |
-| ADR-010 | Chaos engineering (Chaos Mesh vs Gremlin) | — | Open |
-| ADR-011 | Disaster recovery / failover | — | Open |
+| [ADR-010](#adr-010-weather-app-deployment) | Weather app deployment | EKS only, app without data stores, port-forward | Accepted |
+| [ADR-011](#adr-011-chaos-engineering) | Chaos engineering | Chaos Mesh on both clusters, experiments by hand | Accepted |
+| ADR-012 | Disaster recovery / failover | — | Open |
 
 ---
 
@@ -138,3 +139,43 @@ Source of truth: this repo on GitHub. Weather app image: Docker Hub.
 |---|---|---|
 | **Registry modules for AWS VPC + EKS; raw resources for GCP + VPN** ✅ | Modules where they save the most (EKS); raw where the two clouds wire into each other | Mixed style |
 | Modules everywhere (`terraform-google-modules/*`, `terraform-aws-modules/vpn-gateway`) | Less code | Two modules' interfaces to learn just to connect a tunnel |
+
+## ADR-010: Weather app deployment
+
+**Image.** `docker.io/tomerbahar2/weather:v1.7.5` (Docker Hub, public, versioned tags only).
+
+| Question | Chosen | Alternative | Why |
+|---|---|---|---|
+| Where it runs | **EKS only** | Both clusters (active-active) | GKE gets a standby copy as part of DR (ADR-012) |
+| Data stores | **None** — no Redis, MongoDB, Postgres, Vault; the app turns each feature off when its env var is empty | Full set as in the weather-app project | Nothing stateful to replicate, so DR stays about the app, not data |
+| Packaging | **Plain Deployment + Service** (`gitops/manifests/weather`) | The weather-app Helm chart | That chart needs Argo Rollouts, Vault (VSO), ServiceMonitor CRDs and an HTTPRoute — none exist here |
+| Access | **`kubectl port-forward`** | Public ALB/Gateway + domain | No LB or DNS cost yet; ingress comes with DR failover |
+| API key | Secret created by `bootstrap.sh` from `$API_WEATHER` | Vault / External Secrets | No secret store in this project; key never in git |
+
+## ADR-011: Chaos engineering
+
+**Problem.** Prove the setup survives failures: pods dying, CPU pressure, a slow or broken
+cross-cloud link, the monitoring backend going down.
+
+| Option | + | − |
+|---|---|---|
+| **Chaos Mesh** ✅ | Free, CNCF; experiments are Kubernetes CRDs (fit GitOps); dashboard; pod, network, stress, IO, time faults | Privileged `chaos-daemon` on every node; self-hosted |
+| Gremlin | Polished SaaS, safety controls (halt button, blast radius), host/cloud-level attacks | Paid; agent sends data to a SaaS; not Kubernetes-native config |
+| LitmusChaos | CNCF, big experiment hub, workflows with checks | Heavier (workflow engine, portal); more setup than this lab needs |
+
+| Choice | Chosen | Alternative | Why |
+|---|---|---|---|
+| Where | **Both clusters** | EKS only | #5 targets GKE; overhead is small (1 controller + 1 dashboard + 1 daemon per node) |
+| How experiments run | **By hand** (`kubectl apply -f chaos/…`) | Synced by Argo CD; Chaos Mesh `Schedule`/`Workflow` | A chaos resource synced by Argo would re-run on every sync/self-heal |
+| Dashboard | **On, no auth, port-forward only** | Off (kubectl only); on with RBAC tokens | Lab: easy to watch; never exposed |
+
+**Experiments and results** *(fill in after each run)*
+
+| # | Experiment | Expected | Result |
+|---|---|---|---|
+| 1 | Kill 1 weather pod (EKS) | Replaced in seconds, other replica serves | |
+| 2 | 80% CPU on weather pods, 2 min | CPU spike, app still answers, maybe slower | |
+| 3 | +300 ms on an EKS test pod → Prometheus in GKE | `curl` time up by ~0.3 s; shows NetworkChaos works with ambient (tc on the pod, ztunnel in-pod redirect) | |
+| 4 | 100% loss on EKS Alloy, 3 min (simulated VPN cut) | `cluster="eks"` series stop, then resume; gap partly back-filled from Alloy's buffer | |
+| 5 | Kill Prometheus (GKE) | ~1 min with no data; history lost (no persistence); EKS Alloy retries and resumes | |
+

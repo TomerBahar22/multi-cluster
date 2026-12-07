@@ -1,0 +1,18 @@
+# Weather app on EKS (GKE standby comes with DR)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: weather
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: multicluster
+  source:
+    repoURL: https://github.com/TomerBahar22/multi-cluster.git
+    targetRevision: main
+    path: gitops/manifests/weather
+  destination: { name: eks, namespace: weather }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

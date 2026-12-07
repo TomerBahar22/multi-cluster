@@ -1,0 +1,78 @@
+# Weather app, EKS only: app without Redis/Mongo/Postgres (they switch off when their env vars are empty)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: weather
+  labels:
+    istio.io/dataplane-mode: ambient
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: weather
+  namespace: weather
+  labels:
+    app: weather
+spec:
+  selector:
+    app: weather
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weather
+  namespace: weather
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: weather }
+  template:
+    metadata:
+      labels: { app: weather }
+      annotations: # picked up by Alloy (annotationAutodiscovery)
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9200"
+    spec:
+      automountServiceAccountToken: false # the app never calls the Kubernetes API
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: weather
+          image: docker.io/tomerbahar2/weather:v1.7.5
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: metrics, containerPort: 9200 }
+          env:
+            - name: API_WEATHER
+              valueFrom:
+                secretKeyRef: { name: weather-api, key: API_WEATHER } # created by bootstrap.sh
+            - { name: APP_ENV, value: prod }
+            - { name: COOKIE_SECURE, value: "false" } # port-forward = plain http
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://k8s-monitoring-alloy.monitoring.svc:4318" } # -> Tempo in GKE
+            - { name: OTEL_SERVICE_NAME, value: weather-app }
+            - { name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment=prod,k8s.cluster.name=eks" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
