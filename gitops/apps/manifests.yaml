@@ -1,0 +1,32 @@
+# Plain-YAML folders on both clusters: mesh policy, monitoring global services, cross-cloud test
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: manifests
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  goTemplate: true
+  generators:
+    - matrix:
+        generators:
+          - clusters: { selector: { matchLabels: { mesh: "true" } } }
+          - list:
+              elements:
+                - { folder: mesh-policies, namespace: istio-system }
+                - { folder: monitoring-global, namespace: monitoring }
+                - { folder: mesh-test, namespace: sample } # has eks/ and gke/ subfolders
+  template:
+    metadata:
+      name: "{{.folder}}-{{.name}}"
+    spec:
+      project: multicluster
+      source:
+        repoURL: https://github.com/TomerBahar22/multi-cluster.git
+        targetRevision: main
+        path: 'gitops/manifests/{{.folder}}{{if eq .folder "mesh-test"}}/{{.name}}{{end}}'
+      destination: { name: "{{.name}}", namespace: "{{.namespace}}" }
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10 }

@@ -1,0 +1,102 @@
+# Grafana in GKE: Prometheus/Loki/Tempo datasources, k8s + Istio dashboards
+
+admin: # secret created by bootstrap.sh
+  existingSecret: grafana-admin
+  userKey: admin-user
+  passwordKey: admin-password
+
+resources:
+  requests: { cpu: 50m, memory: 256Mi }
+  limits: { memory: 512Mi }
+
+persistence:
+  enabled: false
+
+testFramework:
+  enabled: false
+
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: kubernetes
+        orgId: 1
+        folder: Kubernetes
+        type: file
+        disableDeletion: true
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards/kubernetes
+      - name: istio
+        orgId: 1
+        folder: Istio
+        type: file
+        disableDeletion: true
+        editable: true
+        options:
+          path: /var/lib/grafana/dashboards/istio
+
+dashboards:
+  kubernetes: # pick the cluster (eks / gke) with the "cluster" variable
+    k8s-views-global:
+      url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/refs/tags/v3.0.8/dashboards/k8s-views-global.json
+    k8s-views-namespaces:
+      url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/refs/tags/v3.0.8/dashboards/k8s-views-namespaces.json
+    k8s-views-pods:
+      url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/refs/tags/v3.0.8/dashboards/k8s-views-pods.json
+  istio: # Istio's dashboards from grafana.com (ztunnel = ambient data plane)
+    istio-mesh:
+      gnetId: 7639
+      revision: 1
+      datasource: Prometheus
+    istio-ztunnel:
+      gnetId: 21306
+      revision: 1
+      datasource: Prometheus
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus-server.monitoring.svc:80
+        isDefault: true
+        jsonData:
+          timeInterval: 60s
+
+      - name: Loki
+        uid: loki
+        type: loki
+        access: proxy
+        url: http://loki.monitoring.svc:3100
+        jsonData:
+          derivedFields:
+            - name: TraceID
+              matcherRegex: 'trace_id=(\w+)'
+              datasourceUid: tempo
+              url: '$${__value.raw}'
+              urlDisplayLabel: View trace
+
+      - name: Tempo
+        uid: tempo
+        type: tempo
+        access: proxy
+        url: http://tempo.monitoring.svc:3200
+        jsonData:
+          tracesToLogsV2:
+            datasourceUid: loki
+            filterByTraceID: true
+            spanStartTimeShift: "-5m"
+            spanEndTimeShift: "5m"
+          lokiSearch:
+            datasourceUid: loki
+          nodeGraph:
+            enabled: true

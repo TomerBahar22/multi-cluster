@@ -1,0 +1,49 @@
+# loki 7.5.0, SingleBinary: one pod, filesystem storage on an emptyDir. (copied from the weather app)
+deploymentMode: SingleBinary  #1 statefull set
+
+loki:
+  auth_enabled: false # single tenant
+  commonConfig:
+    replication_factor: 1        
+  storage:
+    type: filesystem # filesystem = local directory /var/loki
+  schemaConfig:           
+    configs:
+      - from: "2024-01-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  analytics:
+    reporting_enabled: false # Turns off anonymous usage reports
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: false 
+  extraVolumes: # a volume for loki to save data
+    - name: loki-data
+      emptyDir:
+        sizeLimit: 4Gi
+  extraVolumeMounts:
+    - name: loki-data
+      mountPath: /var/loki
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+# SingleBinary requires every scalable target at 0 (the chart fails otherwise)
+read:    { replicas: 0 }
+write:   { replicas: 0 }
+backend: { replicas: 0 }
+
+gateway:      { enabled: false } # nginx proxy no need
+chunksCache:  { enabled: false } # memcached no need
+resultsCache: { enabled: false } # memcached
+lokiCanary:   { enabled: false } # canary
+test:         { enabled: false } # needs the canary
+sidecar:
+  rules:
+    enabled: false # extra container watching ConfigMaps for log rules

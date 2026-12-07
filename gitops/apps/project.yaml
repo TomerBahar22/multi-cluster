@@ -1,0 +1,20 @@
+# AppProject: which repos/charts may deploy, to which clusters (eks, gke)
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: multicluster
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  sourceRepos:
+    - https://github.com/TomerBahar22/multi-cluster.git
+    - https://istio-release.storage.googleapis.com/charts
+    - https://prometheus-community.github.io/helm-charts
+    - https://grafana.github.io/helm-charts
+    - https://grafana-community.github.io/helm-charts
+  destinations:
+    - { name: eks, namespace: "*" }
+    - { name: gke, namespace: "*" }
+  clusterResourceWhitelist:
+    - { group: "*", kind: "*" }

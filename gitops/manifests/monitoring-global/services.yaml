@@ -1,0 +1,48 @@
+# Global services, both clusters: select the backends in GKE; in EKS the mesh sends them to GKE
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    istio.io/dataplane-mode: ambient
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prom-global
+  namespace: monitoring
+  labels:
+    istio.io/global: "true" # share endpoints across clusters
+spec:
+  selector:
+    app.kubernetes.io/name: prometheus
+    app.kubernetes.io/component: server
+  ports:
+    - { name: http, port: 9090, targetPort: 9090 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki-global
+  namespace: monitoring
+  labels:
+    istio.io/global: "true"
+spec:
+  selector:
+    app.kubernetes.io/name: loki
+    app.kubernetes.io/component: single-binary
+  ports:
+    - { name: http, port: 3100, targetPort: 3100 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo-global
+  namespace: monitoring
+  labels:
+    istio.io/global: "true"
+spec:
+  selector:
+    app.kubernetes.io/name: tempo
+  ports:
+    - { name: grpc-otlp, port: 4317, targetPort: 4317, appProtocol: grpc }

@@ -1,0 +1,26 @@
+# tempo 3.2.1 (grafana-community), monolithic: one pod, local storage on an emptyDir. (copied from the weather app)
+tempo:
+  retention: 24h
+  reportingEnabled: false # Turns off anonymous usage reports
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: "0.0.0.0:4317"   # Alloy -> Tempo
+        http:
+          endpoint: "0.0.0.0:4318"
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  # with persistence off the chart mounts nothing at /var/tempo: give it an emptyDir
+  extraVolumeMounts:
+    - name: tempo-data
+      mountPath: /var/tempo
+
+extraVolumes:
+  - name: tempo-data
+    emptyDir:
+      sizeLimit: 2Gi
+
+persistence:
+  enabled: false

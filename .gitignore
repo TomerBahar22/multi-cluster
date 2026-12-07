@@ -1,0 +1,9 @@
+# Terraform / Terragrunt
+.terraform/
+.terragrunt-cache/
+*.tfstate*
+backend.tf
+*.tfplan
+
+# Istio CA private keys — never commit
+istio/certs/

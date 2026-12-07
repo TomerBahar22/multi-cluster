@@ -1,0 +1,30 @@
+# istio-base: Istio CRDs + cluster RBAC, one app per cluster (cluster generator)
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: istio-base
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  goTemplate: true
+  generators:
+    - clusters: { selector: { matchLabels: { mesh: "true" } } } # cluster secrets from bootstrap.sh
+  template:
+    metadata:
+      name: "istio-base-{{.name}}"
+    spec:
+      project: multicluster
+      source:
+        repoURL: https://istio-release.storage.googleapis.com/charts
+        chart: base
+        targetRevision: 1.32.1
+        helm: { releaseName: istio-base }
+      destination: { name: "{{.name}}", namespace: istio-system }
+      ignoreDifferences:
+        - group: admissionregistration.k8s.io
+          kind: ValidatingWebhookConfiguration
+          jqPathExpressions: [".webhooks[]?.failurePolicy", ".webhooks[]?.clientConfig.caBundle"]
+      syncPolicy:
+        automated: { prune: false, selfHeal: true } # never prune CRDs
+        syncOptions: [CreateNamespace=true, ServerSideApply=true, RespectIgnoreDifferences=true]

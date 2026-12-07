@@ -1,0 +1,45 @@
+# istiod: control plane + CA, one per cluster (multi-primary); clusterName/network filled per cluster
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: istiod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  goTemplate: true
+  generators:
+    - clusters: { selector: { matchLabels: { mesh: "true" } } }
+  template:
+    metadata:
+      name: "istiod-{{.name}}"
+    spec:
+      project: multicluster
+      sources:
+        - repoURL: https://istio-release.storage.googleapis.com/charts
+          chart: istiod
+          targetRevision: 1.32.1
+          helm:
+            releaseName: istiod
+            valueFiles: [$values/gitops/values/istiod.yaml]
+            valuesObject:
+              global:
+                meshID: mesh1
+                multiCluster: { clusterName: "{{.name}}" }
+                network: '{{index .metadata.labels "network"}}' # "shared" on both = single-network
+                platform: '{{if eq .name "gke"}}gke{{end}}'
+        - repoURL: https://github.com/TomerBahar22/multi-cluster.git
+          targetRevision: main
+          ref: values
+      destination: { name: "{{.name}}", namespace: istio-system }
+      ignoreDifferences:
+        - group: admissionregistration.k8s.io
+          kind: ValidatingWebhookConfiguration
+          jqPathExpressions: [".webhooks[]?.failurePolicy", ".webhooks[]?.clientConfig.caBundle"]
+        - group: admissionregistration.k8s.io
+          kind: MutatingWebhookConfiguration
+          jqPathExpressions: [".webhooks[]?.clientConfig.caBundle"]
+      syncPolicy:
+        automated: { prune: false, selfHeal: true }
+        retry: { limit: 10 }
+        syncOptions: [CreateNamespace=true, ServerSideApply=true, RespectIgnoreDifferences=true]

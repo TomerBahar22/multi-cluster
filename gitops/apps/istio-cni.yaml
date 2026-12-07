@@ -1,0 +1,31 @@
+# istio-cni: redirects pod traffic to ztunnel; GKE needs platform=gke (different CNI bin dir)
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: istio-cni
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  goTemplate: true
+  generators:
+    - clusters: { selector: { matchLabels: { mesh: "true" } } }
+  template:
+    metadata:
+      name: "istio-cni-{{.name}}"
+    spec:
+      project: multicluster
+      source:
+        repoURL: https://istio-release.storage.googleapis.com/charts
+        chart: cni
+        targetRevision: 1.32.1
+        helm:
+          releaseName: istio-cni
+          valuesObject:
+            profile: ambient
+            global: { platform: '{{if eq .name "gke"}}gke{{end}}' }
+      destination: { name: "{{.name}}", namespace: istio-system }
+      syncPolicy:
+        automated: { prune: false, selfHeal: true }
+        retry: { limit: 10 }
+        syncOptions: [CreateNamespace=true, ServerSideApply=true]

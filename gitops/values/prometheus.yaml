@@ -1,0 +1,18 @@
+# Prometheus, server only: no own scraping, receives remote-write from Alloy (EKS + GKE)
+server:
+  extraFlags: [web.enable-lifecycle, web.enable-remote-write-receiver]
+  retention: 1d
+  persistentVolume: { enabled: false } # torn down daily
+  global: { scrape_interval: 60s }
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1536Mi }
+
+serverFiles:
+  prometheus.yml:
+    scrape_configs: [] # everything arrives by remote-write
+
+alertmanager: { enabled: false }
+kube-state-metrics: { enabled: false } # k8s-monitoring brings its own
+prometheus-node-exporter: { enabled: false }
+prometheus-pushgateway: { enabled: false }

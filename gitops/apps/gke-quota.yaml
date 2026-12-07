@@ -1,0 +1,18 @@
+# GKE only: lets istio-cni/ztunnel use the system-node-critical priority outside kube-system
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gke-quota
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: multicluster
+  source:
+    repoURL: https://github.com/TomerBahar22/multi-cluster.git
+    targetRevision: main
+    path: gitops/manifests/gke-quota
+  destination: { name: gke, namespace: istio-system }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

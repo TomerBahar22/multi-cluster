@@ -1,0 +1,38 @@
+# Cross-cloud test, GKE: the only helloworld pod
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sample
+  labels:
+    istio.io/dataplane-mode: ambient
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: helloworld
+  namespace: sample
+  labels:
+    istio.io/global: "true"
+spec:
+  selector:
+    app: helloworld
+  ports:
+    - { name: http, port: 5000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: helloworld
+  namespace: sample
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: helloworld }
+  template:
+    metadata:
+      labels: { app: helloworld }
+    spec:
+      containers:
+        - name: helloworld
+          image: docker.io/istio/examples-helloworld-v1:1.0
+          ports: [{ containerPort: 5000 }]

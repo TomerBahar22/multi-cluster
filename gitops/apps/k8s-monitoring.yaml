@@ -1,0 +1,34 @@
+# Alloy collectors on both clusters: tag cluster=eks|gke, push to the backends in GKE
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: k8s-monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  goTemplate: true
+  generators:
+    - clusters: { selector: { matchLabels: { mesh: "true" } } }
+  template:
+    metadata:
+      name: "k8s-monitoring-{{.name}}"
+    spec:
+      project: multicluster
+      sources:
+        - repoURL: https://grafana.github.io/helm-charts
+          chart: k8s-monitoring
+          targetRevision: 4.5.5
+          helm:
+            releaseName: k8s-monitoring
+            valueFiles: [$values/gitops/values/k8s-monitoring.yaml]
+            valuesObject:
+              cluster: { name: "{{.name}}" }
+        - repoURL: https://github.com/TomerBahar22/multi-cluster.git
+          targetRevision: main
+          ref: values
+      destination: { name: "{{.name}}", namespace: monitoring }
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10 }
+        syncOptions: [CreateNamespace=true, ServerSideApply=true]
