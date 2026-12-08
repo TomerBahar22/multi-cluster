@@ -1,0 +1,22 @@
+# Istio ingress gateway, both clusters: public LB on port 80 (AWS: NLB via the annotation, GCP: external LB by default)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingress
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: ingress # Istio creates Deployment + Service "ingress-istio"
+  namespace: ingress
+spec:
+  gatewayClassName: istio
+  infrastructure:
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb # ignored on GKE
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces: { from: All }

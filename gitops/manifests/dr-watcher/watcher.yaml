@@ -1,0 +1,77 @@
+# DR watcher: Deployment + ServiceAccount allowed to scale only weather/weather
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dr
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dr-watcher
+  namespace: dr
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dr-watcher
+  namespace: weather
+rules:
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [weather]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dr-watcher
+  namespace: weather
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dr-watcher
+subjects:
+  - { kind: ServiceAccount, name: dr-watcher, namespace: dr }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dr-watcher
+  namespace: dr
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: dr-watcher }
+  template:
+    metadata:
+      labels: { app: dr-watcher }
+    spec:
+      serviceAccountName: dr-watcher
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: watcher
+          image: curlimages/curl:8.11.1
+          command: ["sh", "/scripts/watch.sh"]
+          env:
+            - name: EKS_URL
+              valueFrom:
+                configMapKeyRef: { name: dr-target, key: EKS_URL } # created by bootstrap.sh
+            - { name: INTERVAL, value: "10" }          # seconds between checks
+            - { name: FAIL_THRESHOLD, value: "6" }     # 6 x 10s = 1 min down -> failover
+            - { name: RECOVER_THRESHOLD, value: "30" } # 30 x 10s = 5 min healthy -> failback
+            - { name: ACTIVE_REPLICAS, value: "2" }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+      volumes:
+        - name: scripts
+          configMap: { name: dr-watcher-script }

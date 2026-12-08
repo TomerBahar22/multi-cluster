@@ -1,0 +1,6 @@
+# EKS: primary, always 2 replicas
+resources: [../base]
+patches:
+  - target: { kind: Deployment, name: weather }
+    patch: |
+      - { op: add, path: /spec/replicas, value: 2 }

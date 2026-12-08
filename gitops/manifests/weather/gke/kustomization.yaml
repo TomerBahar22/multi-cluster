@@ -1,0 +1,6 @@
+# GKE: pilot light, starts at 0; the dr-watcher scales it up when EKS is down (Argo ignores replicas here)
+resources: [../base]
+patches:
+  - target: { kind: Deployment, name: weather }
+    patch: |
+      - { op: add, path: /spec/replicas, value: 0 }

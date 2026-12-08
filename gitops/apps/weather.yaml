@@ -1,18 +1,42 @@
-# Weather app on EKS (GKE standby comes with DR)
+# Weather app + public ingress on both clusters: EKS serves (2 replicas), GKE is pilot light (0, scaled by dr-watcher)
 apiVersion: argoproj.io/v1alpha1
-kind: Application
+kind: ApplicationSet
 metadata:
   name: weather
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "4"
 spec:
-  project: multicluster
-  source:
-    repoURL: https://github.com/TomerBahar22/multi-cluster.git
-    targetRevision: main
-    path: gitops/manifests/weather
-  destination: { name: eks, namespace: weather }
-  syncPolicy:
-    automated: { prune: true, selfHeal: true }
-    syncOptions: [CreateNamespace=true]
+  goTemplate: true
+  generators:
+    - matrix:
+        generators:
+          - clusters: { selector: { matchLabels: { mesh: "true" } } }
+          - list:
+              elements:
+                - { folder: ingress, namespace: ingress }
+                - { folder: weather, namespace: weather } # weather/eks or weather/gke (kustomize)
+  template:
+    metadata:
+      name: "{{.folder}}-{{.name}}"
+    spec:
+      project: multicluster
+      source:
+        repoURL: https://github.com/TomerBahar22/multi-cluster.git
+        targetRevision: main
+        path: 'gitops/manifests/{{.folder}}{{if eq .folder "weather"}}/{{.name}}{{end}}'
+      destination: { name: "{{.name}}", namespace: "{{.namespace}}" }
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10 }
+        syncOptions: [CreateNamespace=true, RespectIgnoreDifferences=true]
+  # GKE weather: replicas belong to the dr-watcher, so Argo must not reset them
+  templatePatch: |
+    {{- if and (eq .name "gke") (eq .folder "weather") }}
+    spec:
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          name: weather
+          jsonPointers: [/spec/replicas]
+    {{- end }}

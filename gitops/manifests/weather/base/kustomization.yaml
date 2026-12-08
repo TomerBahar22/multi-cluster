@@ -1,0 +1,2 @@
+# Weather base: Namespace, Service, Deployment, HTTPRoute
+resources: [weather.yaml]

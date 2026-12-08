@@ -1,0 +1,18 @@
+# DR watcher on GKE: probes EKS, runs the pilot-light failover/failback
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dr-watcher
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  project: multicluster
+  source:
+    repoURL: https://github.com/TomerBahar22/multi-cluster.git
+    targetRevision: main
+    path: gitops/manifests/dr-watcher
+  destination: { name: gke, namespace: dr }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

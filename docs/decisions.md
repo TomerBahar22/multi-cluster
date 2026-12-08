@@ -14,9 +14,9 @@ and what it costs us. Status: **Accepted** = built, **Open** = not decided yet.
 | [ADR-007](#adr-007-monitoring-location-and-stack) | Monitoring | Backends in GKE, Prometheus | Accepted |
 | [ADR-008](#adr-008-kubernetes-on-gcp) | Kubernetes on GCP | GKE Standard, zonal, Spot | Accepted |
 | [ADR-009](#adr-009-infrastructure-as-code) | IaC layout | Terragrunt units; modules for AWS, raw for GCP/VPN | Accepted |
-| [ADR-010](#adr-010-weather-app-deployment) | Weather app deployment | EKS only, app without data stores, port-forward | Accepted |
+| [ADR-010](#adr-010-weather-app-deployment) | Weather app deployment | Both clusters, app without data stores | Accepted |
 | [ADR-011](#adr-011-chaos-engineering) | Chaos engineering | Chaos Mesh on both clusters, experiments by hand | Accepted |
-| ADR-012 | Disaster recovery / failover | — | Open |
+| [ADR-012](#adr-012-disaster-recovery-and-failover) | Disaster recovery / failover | Pilot light in GKE + dr-watcher, Route 53 failover | Accepted |
 
 ---
 
@@ -146,11 +146,11 @@ Source of truth: this repo on GitHub. Weather app image: Docker Hub.
 
 | Question | Chosen | Alternative | Why |
 |---|---|---|---|
-| Where it runs | **EKS only** | Both clusters (active-active) | GKE gets a standby copy as part of DR (ADR-012) |
+| Where it runs | **EKS 2 replicas; GKE 0 (pilot light), scaled up by the dr-watcher** — kustomize base + `eks`/`gke` overlays | EKS only; both serving (active-active) | DR without paying for idle pods (ADR-012) |
 | Data stores | **None** — no Redis, MongoDB, Postgres, Vault; the app turns each feature off when its env var is empty | Full set as in the weather-app project | Nothing stateful to replicate, so DR stays about the app, not data |
-| Packaging | **Plain Deployment + Service** (`gitops/manifests/weather`) | The weather-app Helm chart | That chart needs Argo Rollouts, Vault (VSO), ServiceMonitor CRDs and an HTTPRoute — none exist here |
-| Access | **`kubectl port-forward`** | Public ALB/Gateway + domain | No LB or DNS cost yet; ingress comes with DR failover |
-| API key | Secret created by `bootstrap.sh` from `$API_WEATHER` | Vault / External Secrets | No secret store in this project; key never in git |
+| Packaging | **Plain Deployment + Service + HTTPRoute** with kustomize overlays (`gitops/manifests/weather`) | The weather-app Helm chart | That chart needs Argo Rollouts, Vault (VSO) and ServiceMonitor CRDs — none exist here |
+| Access | **Public Istio ingress gateway per cluster + `weather-mc.tomerbahar.click`** (was port-forward) | ALB (AWS Load Balancer Controller) | Same ingress on both clouds; needed for DR (ADR-012) |
+| API key | Secret created by `bootstrap.sh` from `$API_WEATHER`, in both clusters | Vault / External Secrets | No secret store in this project; key never in git |
 
 ## ADR-011: Chaos engineering
 
@@ -179,3 +179,55 @@ cross-cloud link, the monitoring backend going down.
 | 4 | 100% loss on EKS Alloy, 3 min (simulated VPN cut) | `cluster="eks"` series stop, then resume; gap partly back-filled from Alloy's buffer | |
 | 5 | Kill Prometheus (GKE) | ~1 min with no data; history lost (no persistence); EKS Alloy retries and resumes | |
 
+## ADR-012: Disaster recovery and failover
+
+**Problem.** Keep the weather app reachable when its pods, its cluster or the whole of AWS fail.
+
+**Context.** The app is stateless (ADR-010), so **RPO = 0**: no data to lose or replicate. DR is only
+about running the app somewhere else and moving users there. Config is in Git and infra in Terraform,
+so a lost cluster is rebuilt by `bootstrap.sh`.
+
+| Strategy | How | RTO | + | − |
+|---|---|---|---|---|
+| Backup & restore (Velero) | Restore cluster objects into a new cluster | Hours | Cheapest | Slow; GitOps + Terraform already give the same for a stateless app |
+| **Pilot light + watcher** ✅ | GKE has everything except app pods (0 replicas); a watcher in GKE probes EKS and scales GKE up when it's down, back to 0 when EKS recovers | ~3–5 min | No idle app pods; failover logic we own and can explain end to end | Slower than a warm/active copy (detection + pod start + DNS); custom code to maintain |
+| Warm standby | GKE runs 1 replica, gets traffic only on failover | ~2–3 min | Standby already warm | Idle capacity |
+| Active-active | Both serve all the time; Route 53 weighted 50/50 with health checks | ~2–3 min | No idle capacity; failover path used every day | Both clusters sized for full load; stateful apps would need multi-writer data |
+
+**The watcher** (`gitops/manifests/dr-watcher`, GKE only)
+
+| Choice | Chosen | Alternative | Why |
+|---|---|---|---|
+| What it checks | **EKS public LB `/healthz`** (internet, via Cloud NAT) | Over the VPN; Route 53 health check status via the AWS API | Same path users take; a VPN outage alone must not trigger a failover (split-brain); no AWS credentials in GKE |
+| Where it runs | **Deployment in GKE**, a `curl` loop calling the Kubernetes API | CronJob (1 min minimum); Cloud Scheduler + Cloud Run job; AWS Lambda | Runs on the side that must survive; 10 s checks; tiny |
+| When it fails over | **6 failed checks × 10 s = 1 min** | Faster (risk: one bad minute = failover) | Ignores blips |
+| Failback | **Automatic after 30 healthy checks = 5 min** | Manual | Hands-off; 5 min of stable EKS avoids flapping |
+| Permissions | **Role: get/patch `deployments/scale` on `weather/weather` only** | cluster-admin | Least privilege |
+| Argo CD vs watcher | GKE weather replicas are **ignored by Argo CD** (`ignoreDifferences` + `RespectIgnoreDifferences`) | Watcher commits to git | Argo self-heal would reset the watcher's scale; when EKS is down Argo CD is down anyway |
+| Startup | **Arms only after EKS was healthy once**; resumes "failed over" if it restarts with GKE replicas > 0 | — | No failover while the stack is still coming up; restart-safe |
+
+| Traffic layer | Chosen | Alternative | Why |
+|---|---|---|---|
+| DNS | **Route 53 failover records**: EKS PRIMARY, GKE SECONDARY, HTTP health checks on `/healthz` (EKS 3 × 30 s, GKE 2 × 10 s), 60 s TTL | Weighted (active-active); Cloudflare / global LB | Users follow the primary until it's unhealthy; GKE's check is fast so it turns healthy soon after scale-up |
+| Mesh | **Weather Service local to each cluster** (not `istio.io/global`) | Global Service with `PreferClose` (mesh fallback to the other cluster) | With a global Service the GKE ingress looks healthy through EKS pods and the EKS ingress through GKE pods during a failover, so the watcher would see EKS "healthy", fail back, and flap |
+| Ingress | **Istio ingress `Gateway` in each cluster**, public LB, HTTP only | ALB + GCP HTTP(S) LB; HTTPS with cert-manager | Same config on both clouds; only Route 53 available (no certs) |
+
+**Failure scenarios**
+
+| Failure | What happens | Expected RTO |
+|---|---|---|
+| EKS weather pods / ingress / whole EKS | Watcher sees 1 min of failures → GKE 0 → 2; Route 53 primary unhealthy, GKE healthy → DNS answers GKE | ~3–5 min |
+| EKS back | Route 53 returns to the primary as soon as its check passes; watcher scales GKE to 0 after 5 healthy min | — |
+| VPN down | Nothing changes for users (watcher uses the internet); EKS → GKE monitoring stops | — |
+| GKE (monitoring, watcher) down | EKS keeps serving; no DR and no observability until GKE is back | — for users |
+| EKS (Argo CD) down | Watcher still fails over (it needs only GKE); nothing syncs until EKS is back | as above |
+| AWS region down | Same failover; Terraform state (S3) and Route 53 control plane may be unavailable, but Route 53 keeps answering | ~3–5 min |
+
+**Not done (accepted):** second Argo CD in GKE, monitoring copy in EKS, Terraform state outside AWS.
+
+**Drills** (`chaos/06`, `chaos/07`) *(fill in after each run)*
+
+| # | Drill | Expected | Result (measured RTO / errors) |
+|---|---|---|---|
+| 6 | All EKS weather pods fail 5 min | Failover in ~3–5 min, failback ~5 min after the drill ends | |
+| 7 | EKS ingress fails 10 min | Same; public name answers 200 from the GKE IP | |

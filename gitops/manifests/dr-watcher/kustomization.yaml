@@ -1,0 +1,8 @@
+# DR watcher, GKE only: script from watch.sh, settings below, EKS URL from the dr-target ConfigMap (bootstrap.sh)
+resources: [watcher.yaml]
+configMapGenerator:
+  - name: dr-watcher-script
+    namespace: dr
+    files: [watch.sh]
+generatorOptions:
+  disableNameSuffixHash: true

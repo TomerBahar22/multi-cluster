@@ -1,4 +1,4 @@
-# Weather app, EKS only: app without Redis/Mongo/Postgres (they switch off when their env vars are empty)
+# Weather app base, both clusters: app without Redis/Mongo/Postgres (they switch off when their env vars are empty)
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -12,7 +12,7 @@ metadata:
   name: weather
   namespace: weather
   labels:
-    app: weather
+    app: weather # local only (not istio.io/global): each ingress serves its own cluster's pods
 spec:
   selector:
     app: weather
@@ -24,8 +24,7 @@ kind: Deployment
 metadata:
   name: weather
   namespace: weather
-spec:
-  replicas: 2
+spec: # replicas set per cluster in eks/ and gke/
   selector:
     matchLabels: { app: weather }
   template:
@@ -55,7 +54,7 @@ spec:
             - { name: COOKIE_SECURE, value: "false" } # port-forward = plain http
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://k8s-monitoring-alloy.monitoring.svc:4318" } # -> Tempo in GKE
             - { name: OTEL_SERVICE_NAME, value: weather-app }
-            - { name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment=prod,k8s.cluster.name=eks" }
+            - { name: OTEL_RESOURCE_ATTRIBUTES, value: "deployment.environment=prod" }
           readinessProbe:
             httpGet: { path: /healthz, port: 8080 }
             initialDelaySeconds: 5
@@ -76,3 +75,15 @@ spec:
       volumes:
         - name: tmp
           emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: weather
+  namespace: weather
+spec:
+  parentRefs:
+    - { name: ingress, namespace: ingress }
+  rules: # no hostnames: Route 53 health checks call the LB address directly
+    - backendRefs:
+        - { name: weather, port: 8080 }

@@ -1,0 +1,22 @@
+# 7. DR, cloud failure: the EKS ingress gateway fails for 10 min (= users can't reach AWS)
+#    expected: watcher scales GKE up (~1 min), Route 53 primary check fails (3 x 30s) and GKE turns healthy,
+#    all DNS answers become the GKE IP; failback 5 min after the drill ends
+#   kubectl --context gke -n dr logs deploy/dr-watcher -f
+# watch DNS (60s TTL) and the app through the public name:
+#   while true; do echo "$(date +%T) $(dig +short weather-mc.tomerbahar.click @8.8.8.8 | tr '\n' ' ')"; sleep 10; done
+#   while true; do curl -s -o /dev/null -w "%{http_code} %{remote_ip}\n" http://weather-mc.tomerbahar.click/healthz; sleep 2; done
+# health check status: AWS console -> Route 53 -> Health checks
+# kubectl --context eks apply -f chaos/07-dr-cloud-failure.yaml
+# RTO = time from apply until the public name answers 200 from the GKE IP
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: dr-cloud-failure
+  namespace: chaos-mesh
+spec:
+  action: pod-failure
+  mode: all
+  selector:
+    namespaces: [ingress]
+    labelSelectors: { gateway.networking.k8s.io/gateway-name: ingress }
+  duration: 10m

@@ -1,0 +1,25 @@
+# Gateway API CRDs on both clusters (the Istio ingress Gateway + HTTPRoute use them)
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: gateway-api-crds
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  goTemplate: true
+  generators:
+    - clusters: { selector: { matchLabels: { mesh: "true" } } }
+  template:
+    metadata:
+      name: "gateway-api-crds-{{.name}}"
+    spec:
+      project: multicluster
+      source:
+        repoURL: https://github.com/kubernetes-sigs/gateway-api.git
+        targetRevision: v1.4.0
+        path: config/crd/standard
+      destination: { name: "{{.name}}", namespace: kube-system }
+      syncPolicy:
+        automated: { prune: false, selfHeal: true } # never prune CRDs
+        syncOptions: [ServerSideApply=true]

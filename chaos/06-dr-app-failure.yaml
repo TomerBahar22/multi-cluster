@@ -1,0 +1,20 @@
+# 6. DR, app failure: all EKS weather pods fail for 5 min -> EKS /healthz 503
+#    expected: watcher fails over after ~1 min (GKE weather 0 -> 2), Route 53 answers GKE,
+#    then 5 min after the drill ends the watcher scales GKE back to 0 (failback)
+# watch:
+#   kubectl --context gke -n dr logs deploy/dr-watcher -f
+#   kubectl --context gke -n weather get deploy weather -w
+#   while true; do curl -s -o /dev/null -w "%{http_code} %{remote_ip}\n" http://weather-mc.tomerbahar.click/healthz; sleep 2; done
+# kubectl --context eks apply -f chaos/06-dr-app-failure.yaml
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: dr-app-failure
+  namespace: chaos-mesh
+spec:
+  action: pod-failure # pods stay but stop working (not ready) for the duration
+  mode: all
+  selector:
+    namespaces: [weather]
+    labelSelectors: { app: weather }
+  duration: 5m

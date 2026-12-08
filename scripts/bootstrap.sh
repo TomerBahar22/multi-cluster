@@ -6,6 +6,7 @@
 #   4) Argo CD in EKS, both clusters registered (labels drive the ApplicationSets)
 #   5) root app -> Argo CD installs Istio (single-network ambient) and monitoring
 #   6) Istio remote secrets (each istiod watches the other cluster's API server)
+#   7) Route 53 failover records (terraform/dns) + EKS URL for the dr-watcher
 #
 # Usage: scripts/bootstrap.sh [--skip-terraform]
 # Needs: aws, gcloud (+ gke-gcloud-auth-plugin), kubectl, helm, istioctl, terragrunt, openssl
@@ -33,18 +34,18 @@ for bin in aws gcloud gke-gcloud-auth-plugin kubectl helm istioctl terragrunt op
   command -v "$bin" >/dev/null || { echo "missing: $bin"; exit 1; }
 done
 
-echo "==> 1/6  terraform"
+echo "==> 1/7  terraform"
 if [[ "${1:-}" != "--skip-terraform" ]]; then
   terragrunt run --all --non-interactive --working-dir "$ROOT/terraform" apply
 fi
 
-echo "==> 2/6  kubeconfig contexts: eks, gke"
+echo "==> 2/7  kubeconfig contexts: eks, gke"
 aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_NAME" --alias eks >/dev/null
 gcloud container clusters get-credentials "$GKE_NAME" --zone "$GCP_ZONE" --project "$GCP_PROJECT" >/dev/null
 kubectl config delete-context gke >/dev/null 2>&1 || true
 kubectl config rename-context "gke_${GCP_PROJECT}_${GCP_ZONE}_${GKE_NAME}" gke >/dev/null
 
-echo "==> 3/6  shared Istio CA + network label"
+echo "==> 3/7  shared Istio CA + network label"
 "$ROOT/scripts/make-certs.sh"
 for c in eks gke; do
   kubectl --context "$c" create namespace istio-system --dry-run=client -o yaml | kubectl --context "$c" apply -f - >/dev/null
@@ -66,13 +67,15 @@ if ! kubectl --context gke -n monitoring get secret grafana-admin >/dev/null 2>&
     --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -base64 18)" >/dev/null
 fi
 
-# WeatherAPI key for the weather app (EKS), never in git
-kubectl --context eks create namespace weather --dry-run=client -o yaml | kubectl --context eks apply -f - >/dev/null
-kubectl --context eks label namespace weather istio.io/dataplane-mode=ambient --overwrite >/dev/null
-kubectl --context eks -n weather create secret generic weather-api --from-literal=API_WEATHER="$API_WEATHER" \
-  --dry-run=client -o yaml | kubectl --context eks apply -f - >/dev/null
+# WeatherAPI key for the weather app (EKS primary + GKE pilot light), never in git
+for c in eks gke; do
+  kubectl --context "$c" create namespace weather --dry-run=client -o yaml | kubectl --context "$c" apply -f - >/dev/null
+  kubectl --context "$c" label namespace weather istio.io/dataplane-mode=ambient --overwrite >/dev/null
+  kubectl --context "$c" -n weather create secret generic weather-api --from-literal=API_WEATHER="$API_WEATHER" \
+    --dry-run=client -o yaml | kubectl --context "$c" apply -f - >/dev/null
+done
 
-echo "==> 4/6  Argo CD in EKS + cluster registration"
+echo "==> 4/7  Argo CD in EKS + cluster registration"
 helm repo add argo https://argoproj.github.io/argo-helm >/dev/null 2>&1 || true
 helm repo update argo >/dev/null
 helm upgrade --install argocd argo/argo-cd --kube-context eks -n argocd --create-namespace \
@@ -159,7 +162,7 @@ if [[ -n "${GIT_TOKEN:-}" ]]; then
     | kubectl --context eks apply -f - >/dev/null
 fi
 
-echo "==> 5/6  root app (Argo CD takes over)"
+echo "==> 5/7  root app (Argo CD takes over)"
 kubectl --context eks apply -f "$ROOT/gitops/root-app.yaml" >/dev/null
 
 echo "    waiting for istiod in both clusters (first sync takes a few minutes)..."
@@ -171,18 +174,38 @@ for c in eks gke; do
   kubectl --context "$c" -n istio-system rollout status deploy/istiod --timeout=5m
 done
 
-echo "==> 6/6  Istio remote secrets (cross-cluster endpoint discovery)"
+echo "==> 6/7  Istio remote secrets (cross-cluster endpoint discovery)"
 istioctl create-remote-secret --context=eks --name=eks | kubectl --context gke apply -f - >/dev/null
 istioctl create-remote-secret --context=gke --name=gke | kubectl --context eks apply -f - >/dev/null
 
+echo "==> 7/7  DR: Route 53 failover records + the EKS URL for the dr-watcher in GKE"
+lb_addr() { # $1 context, $2 jsonpath field (hostname | ip)
+  for _ in $(seq 1 60); do
+    addr="$(kubectl --context "$1" -n ingress get svc ingress-istio -o jsonpath="{.status.loadBalancer.ingress[0].$2}" 2>/dev/null || true)"
+    [[ -n "$addr" ]] && { echo "$addr"; return; }
+    sleep 10
+  done
+  echo "timed out waiting for the $1 ingress LB" >&2; exit 1
+}
+EKS_LB="$(lb_addr eks hostname)"
+GKE_LB="$(lb_addr gke ip)"
+echo "    eks: $EKS_LB   gke: $GKE_LB"
+kubectl --context gke create namespace dr --dry-run=client -o yaml | kubectl --context gke apply -f - >/dev/null
+kubectl --context gke -n dr create configmap dr-target --from-literal=EKS_URL="http://$EKS_LB" \
+  --dry-run=client -o yaml | kubectl --context gke apply -f - >/dev/null
+TF_VAR_eks_lb_hostname="$EKS_LB" TF_VAR_gke_lb_ip="$GKE_LB" \
+  terragrunt run --non-interactive --working-dir "$ROOT/terraform/dns" -- apply -auto-approve
+
 cat <<EOF
 
-Done. Argo CD keeps syncing the rest (monitoring, chaos mesh, weather) for a few more minutes.
+Done.
 
   Argo CD:  kubectl --context eks -n argocd port-forward svc/argocd-server 8080:443
             password: kubectl --context eks -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
   Grafana:  kubectl --context gke -n monitoring port-forward svc/grafana 3000:80
             password: kubectl --context gke -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
-  Weather:  kubectl --context eks -n weather port-forward svc/weather 8080:8080   ->  http://localhost:8080
+  Weather:  http://weather-mc.tomerbahar.click   (DNS can take a few minutes the first time)
+            direct: http://$EKS_LB  |  http://$GKE_LB (503 until a failover: pilot light)
+  DR:       kubectl --context gke -n dr logs deploy/dr-watcher -f
   Chaos:    kubectl --context eks -n chaos-mesh port-forward svc/chaos-dashboard 2333:2333   (experiments: chaos/README.md)
 EOF
